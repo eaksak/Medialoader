@@ -1,0 +1,5 @@
+.DS_Store
+Thumbs.db
+.clasp.json
+*.log
+node_modules/

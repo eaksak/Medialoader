@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Nadia Media Library v2 — Browser Test Runner</title>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 820px; margin: 24px auto; padding: 0 16px; }
+    .pass { color: #15803d; }
+    .fail { color: #b91c1c; font-weight: 700; }
+    pre { background: #f3f6fb; padding: 14px; border-radius: 10px; overflow: auto; }
+  </style>
+</head>
+<body>
+  <h1>Nadia Media Library v2 — Core Unit Tests</h1>
+  <p>Zero-dependency test suite running directly against <code>../docs/core.js</code>.</p>
+  <div id="summary"></div>
+  <pre id="out"></pre>
+
+  <script src="../docs/core.js"></script>
+  <script>
+    (function () {
+      const Core = window.NadiaCore;
+      const lines = [];
+      let pass = 0, fail = 0;
+
+      function assertEq(actual, expected, msg) {
+        if (JSON.stringify(actual) !== JSON.stringify(expected)) {
+          throw new Error((msg || 'Mismatch') + ' | got: ' + JSON.stringify(actual) + ', expected: ' + JSON.stringify(expected));
+        }
+      }
+
+      function test(name, fn) {
+        try {
+          fn();
+          pass++;
+          lines.push('PASS: ' + name);
+        } catch (err) {
+          fail++;
+          lines.push('FAIL: ' + name + ' -> ' + err.message);
+        }
+      }
+
+      test('escHtml escapes HTML/attribute characters', () => {
+        assertEq(Core.escHtml(`<img src="x" onerror='alert(1)&'>`), '&lt;img src=&quot;x&quot; onerror=&#39;alert(1)&amp;&#39;&gt;');
+      });
+
+      test('safeUrl blocks javascript: and data: URLs', () => {
+        assertEq(Core.safeUrl('https://youtu.be/abc'), 'https://youtu.be/abc');
+        assertEq(Core.safeUrl('javascript:alert(1)'), '');
+        assertEq(Core.safeUrl('data:text/html,hi'), '');
+      });
+
+      test('detectPlatform classifies YouTube, Facebook, TikTok only', () => {
+        assertEq(Core.detectPlatform('https://youtu.be/abc'), 'YouTube');
+        assertEq(Core.detectPlatform('https://www.facebook.com/reel/123'), 'Facebook');
+        assertEq(Core.detectPlatform('https://vt.tiktok.com/abc'), 'TikTok');
+        assertEq(Core.detectPlatform('https://evil-youtube.com/x'), '');
+      });
+
+      test('parseBkk handles Bangkok UTC+7 timestamps accurately', () => {
+        assertEq(Core.parseBkk('2026-12-06 00:30'), Date.UTC(2026, 11, 5, 17, 30));
+      });
+
+      const clips = [
+        { row: 2, id: 'c_a1', title: 'สูตรไข่เจียวกรอบฟู', creator: 'ครัวบ้านเรา', tags: ['Cooking'], mode: 'Link Only', dateIssued: '2026-12-05 12:00', platform: 'Facebook', notes: 'บีบมะนาว', hidden: false },
+        { row: 3, id: 'c_b2', title: 'AI Productivity Workflow', creator: 'Alex', tags: ['AI & Tech', 'Productivity'], mode: 'Archived', dateIssued: '2026-12-06 00:15', platform: 'YouTube', notes: 'Gemini notes', hidden: false },
+        { row: 4, id: 'c_c3', title: 'Hidden Clip', creator: 'Admin', tags: ['ai & tech'], mode: 'Archived', dateIssued: '2026-12-06 00:20', platform: 'TikTok', notes: '', hidden: true }
+      ];
+
+      test('Thai search supports tone-mark-tolerant queries (ไขเจียว -> ไข่เจียว)', () => {
+        assertEq(Core.filterClips(clips, { q: 'ไขเจียว มะนาว' }).map(c => c.id), ['c_a1']);
+      });
+
+      test('English fuzzy search tolerates 1-char typos (productivty -> Productivity)', () => {
+        assertEq(Core.filterClips(clips, { q: 'productivty' }).map(c => c.id), ['c_b2']);
+      });
+
+      test('Any/All tag filtering & hidden exclusion work properly', () => {
+        assertEq(Core.filterClips(clips, { tags: ['Cooking', 'AI & Tech'], tagMode: 'any' }).length, 2);
+        assertEq(Core.filterClips(clips, { tags: ['Cooking', 'AI & Tech'], tagMode: 'all' }).length, 0);
+        assertEq(Core.filterClips(clips, { tags: ['AI & Tech'], tagMode: 'any', showHidden: true }).length, 2);
+      });
+
+      test('computeTagCounts includes 0-count tags & merges case-insensitive duplicates', () => {
+        const res = Core.computeTagCounts(clips, ['AI & Tech', 'Cooking', 'Unused'], true);
+        const map = Object.fromEntries(res.map(t => [t.name, t.count]));
+        assertEq(map['AI & Tech'], 2);
+        assertEq(map['Unused'], 0);
+        assertEq(map['ai & tech'], undefined);
+      });
+
+      test('URL state round-trips filters & curated collections', () => {
+        const st = { q: 'ไข่เจียว', tags: ['Cooking'], tagMode: 'all', platform: 'Facebook', mode: 'Link Only', preset: 'week', from: '', to: '', sort: 'title', view: 'table', collectionIds: ['c_a1'] };
+        assertEq(Core.parseStateFromSearch(Core.serializeStateToQuery(st)), st);
+      });
+
+      document.getElementById('summary').innerHTML =
+        `<p class="${fail ? 'fail' : 'pass'}"><strong>${pass} passed, ${fail} failed</strong></p>`;
+      document.getElementById('out').textContent = lines.join('\n');
+    })();
+  </script>
+</body>
+</html>

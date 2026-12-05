@@ -1,0 +1,345 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Nadia Media Library</title>
+  <meta name="description" content="Searchable library of curated YouTube, Facebook Reel, and TikTok video bookmarks.">
+  <meta property="og:title" content="Nadia Media Library">
+  <meta property="og:description" content="Search, filter, and share curated video clips from YouTube, Facebook Reels, and TikTok.">
+  <meta property="og:type" content="website">
+
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Sarabun:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+
+<div class="no-print">
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand-block">
+        <h1 id="appTitle">Nadia Media Library</h1>
+        <div class="brand-sub" id="subline">Loading library&hellip;</div>
+      </div>
+      <div class="top-actions">
+        <button class="btn ghost" id="btnSuggestOpen" type="button">+ Suggest Link</button>
+        <button class="btn ghost" id="btnShareView" type="button">Copy Link</button>
+        <button class="btn ghost" id="btnExportPdf" type="button">Export PDF</button>
+        <button class="btn ghost" id="btnRefresh" type="button">Refresh</button>
+        <button class="btn ghost" id="btnAdminAuth" type="button">Admin</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <!-- Status Banners -->
+    <div class="banner warn" id="demoBanner" hidden>
+      <div><strong>Preview Mode:</strong> Showing sample clips because <code>GAS_API_URL</code> is not set in <code>docs/config.js</code> yet.</div>
+      <span class="small-text">See README.md to connect your live Google Sheet.</span>
+    </div>
+
+    <div class="banner collection" id="collectionBanner" hidden>
+      <div id="collectionBannerText">Viewing Curated Collection</div>
+      <button class="btn small" id="btnExitCollection" type="button">View Full Library</button>
+    </div>
+
+    <!-- Admin Panel (Rendered & populated only after verified Google Sign-In) -->
+    <details class="admin-panel" id="adminPanel" hidden open>
+      <summary>
+        <span>Admin Workspace</span>
+        <span class="small-text muted" id="adminEmailLabel"></span>
+        <span class="pill-badge" id="suggestionCountBadge" hidden>0</span>
+      </summary>
+
+      <div class="admin-tabs" id="adminTabs">
+        <button class="btn small active" type="button" data-admintab="bookmark">+ Instant Bookmark</button>
+        <button class="btn small" type="button" data-admintab="suggestions">Suggestions Inbox <span id="sugTabCount"></span></button>
+        <button class="btn small" type="button" data-admintab="tags">Tag Manager &amp; Tools</button>
+        <button class="btn small danger-outline" type="button" id="btnAdminSignOut" style="margin-left:auto">Sign Out</button>
+      </div>
+
+      <!-- Tab 1: Instant Bookmark -->
+      <div class="admin-pane active" id="pane-bookmark">
+        <div class="row" style="margin-bottom:10px">
+          <div class="grow">
+            <label class="lbl" for="bmUrl">Video URL (YouTube, Facebook Reel, TikTok)</label>
+            <input type="url" id="bmUrl" placeholder="https://youtu.be/... or https://www.tiktok.com/...">
+          </div>
+          <div style="padding-top:18px; display:flex; gap:6px; flex-wrap:wrap">
+            <button class="btn" id="btnFetchMeta" type="button">Fetch Info</button>
+            <button class="btn primary" id="btnFetchAi" type="button">Fetch + AI Tag</button>
+          </div>
+        </div>
+
+        <div class="admin-form-grid">
+          <div>
+            <label class="lbl" for="bmTitle">Title *</label>
+            <input type="text" id="bmTitle" maxlength="300" placeholder="Clip title">
+          </div>
+          <div>
+            <label class="lbl" for="bmCreator">Creator / Channel</label>
+            <input type="text" id="bmCreator" maxlength="150" placeholder="Creator name">
+          </div>
+          <div>
+            <label class="lbl" for="bmMode">Mode</label>
+            <select id="bmMode">
+              <option value="Link Only">Link Only</option>
+              <option value="Archived">Archived</option>
+            </select>
+          </div>
+          <div>
+            <label class="lbl" for="bmDuration">Duration (optional)</label>
+            <input type="text" id="bmDuration" maxlength="32" placeholder="e.g. 03:45">
+          </div>
+        </div>
+
+        <div style="margin-top:10px">
+          <label class="lbl" for="bmThumb">Thumbnail URL (auto-mirrored to Drive if configured)</label>
+          <input type="url" id="bmThumb" placeholder="Auto-filled by Fetch Info">
+        </div>
+
+        <div style="margin-top:10px">
+          <label class="lbl">Tags (pick 1&ndash;3 from Tag List)</label>
+          <div class="chips" id="bmTagPicker"></div>
+        </div>
+
+        <div style="margin-top:10px">
+          <label class="lbl" for="bmNotes">Searchable Notes / Summary</label>
+          <textarea id="bmNotes" maxlength="1000" placeholder="Key takeaways or Thai/English keywords for easy searching..."></textarea>
+        </div>
+
+        <div class="row between" style="margin-top:10px">
+          <label class="small-text">
+            <input type="checkbox" id="bmQueueArchive">
+            Also queue in <code>Form Responses 1</code> for Python/yt-dlp Drive backup
+          </label>
+          <div class="row">
+            <button class="btn" id="btnBmClear" type="button">Clear</button>
+            <button class="btn ok" id="btnBmSave" type="button">Save Bookmark</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Tab 2: Suggestions Inbox -->
+      <div class="admin-pane" id="pane-suggestions">
+        <div id="suggestionsList" class="small-text muted">No pending suggestions.</div>
+      </div>
+
+      <!-- Tab 3: Tag Manager & Maintenance -->
+      <div class="admin-pane" id="pane-tags">
+        <div class="admin-form-grid">
+          <div>
+            <label class="lbl" for="newTagInput">Add Approved Tag</label>
+            <div class="row">
+              <input type="text" id="newTagInput" class="grow" maxlength="60" placeholder="New tag name">
+              <button class="btn primary" id="btnAddTag" type="button">Add</button>
+            </div>
+            <div style="margin-top:14px">
+              <label class="lbl">Maintenance Tools</label>
+              <div class="row">
+                <button class="btn small" id="btnMirrorThumbs" type="button">Mirror Pending Thumbnails to Drive</button>
+                <label class="small-text"><input type="checkbox" id="showHiddenToggle"> Show hidden clips</label>
+              </div>
+            </div>
+          </div>
+          <div>
+            <label class="lbl">Tag List (Rename updates all matching Library rows)</label>
+            <div class="tag-manager-list" id="tagManagerList"></div>
+          </div>
+        </div>
+      </div>
+    </details>
+
+    <!-- Search & Filters Panel -->
+    <section class="panel" aria-label="Search and Filters">
+      <div class="row">
+        <div class="grow">
+          <label class="lbl" for="qInput">Smart Search (Thai &amp; English — title, creator, notes, tags)</label>
+          <input type="search" id="qInput" placeholder="Search clips, creators, keywords&hellip;" autocomplete="off">
+        </div>
+        <div style="min-width:135px">
+          <label class="lbl" for="platformSelect">Platform</label>
+          <select id="platformSelect">
+            <option value="All">All Platforms</option>
+            <option value="YouTube">YouTube</option>
+            <option value="Facebook">Facebook</option>
+            <option value="TikTok">TikTok</option>
+          </select>
+        </div>
+        <div style="min-width:135px">
+          <label class="lbl" for="modeSelect">Mode</label>
+          <select id="modeSelect">
+            <option value="All">All Modes</option>
+            <option value="Link Only">Link Only</option>
+            <option value="Archived">Archived</option>
+          </select>
+        </div>
+        <div style="min-width:145px">
+          <label class="lbl" for="sortSelect">Sort By</label>
+          <select id="sortSelect">
+            <option value="newest">Newest first</option>
+            <option value="oldest">Oldest first</option>
+            <option value="relevance">Best match</option>
+            <option value="title">Title A&ndash;Z</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="row" style="margin-top:12px">
+        <div>
+          <span class="lbl">Date (Bangkok Time)</span>
+          <div class="seg" id="datePresets" role="group" aria-label="Date Presets">
+            <button class="btn" type="button" data-preset="today">Today</button>
+            <button class="btn" type="button" data-preset="3d">3 Days</button>
+            <button class="btn" type="button" data-preset="week">7 Days</button>
+            <button class="btn" type="button" data-preset="month">30 Days</button>
+            <button class="btn active" type="button" data-preset="all">All</button>
+          </div>
+        </div>
+        <div style="min-width:148px">
+          <label class="lbl" for="dateFrom">From</label>
+          <input type="date" id="dateFrom">
+        </div>
+        <div style="min-width:148px">
+          <label class="lbl" for="dateTo">To</label>
+          <input type="date" id="dateTo">
+        </div>
+      </div>
+
+      <div style="margin-top:12px">
+        <div class="row between" style="margin-bottom:6px">
+          <span class="lbl" style="margin:0">Tags</span>
+          <div class="row">
+            <div class="seg" id="tagModeSeg" role="group" aria-label="Tag match mode">
+              <button class="btn active" type="button" data-tagmode="any">Match Any</button>
+              <button class="btn" type="button" data-tagmode="all">Match All</button>
+            </div>
+            <button class="btn small" id="btnClearFilters" type="button">Reset Filters</button>
+          </div>
+        </div>
+        <div class="chips" id="tagChips"></div>
+      </div>
+    </section>
+
+    <!-- Results Header -->
+    <div class="row between results-bar">
+      <div>
+        <span class="count-label" id="resultCount">0 clips</span>
+        <span class="muted small-text" id="resultSubCount"></span>
+      </div>
+      <div class="seg" id="viewToggle" role="group" aria-label="Display View">
+        <button class="btn active" type="button" data-view="cards">Cards</button>
+        <button class="btn" type="button" data-view="table">Table</button>
+      </div>
+    </div>
+
+    <!-- Results Feed -->
+    <div id="resultsContainer">
+      <div class="empty-state">Loading library&hellip;</div>
+    </div>
+
+    <div class="load-more-wrap" id="loadMoreWrap" hidden>
+      <button class="btn" id="btnLoadMore" type="button">Load more clips</button>
+    </div>
+  </main>
+</div>
+
+<!-- Floating Selection Bar (Curated Collections & Cherry-Picked PDF) -->
+<div class="selection-bar no-print" id="selectionBar">
+  <span id="selectionCount" style="font-weight:600">0 selected</span>
+  <button class="btn small primary" id="btnCopyCollection" type="button">Copy Collection Link</button>
+  <button class="btn small" id="btnPdfSelected" type="button">Export PDF</button>
+  <button class="btn small ghost" id="btnClearSelection" type="button">Clear</button>
+</div>
+
+<!-- Modal: Public Suggest a Link -->
+<div class="modal-bg no-print" id="suggestModal" role="dialog" aria-modal="true" aria-labelledby="suggestTitle">
+  <div class="modal">
+    <h2 id="suggestTitle">Suggest a Video Clip</h2>
+    <p class="muted small-text" style="margin-top:0">Found a great YouTube, Facebook Reel, or TikTok clip? Send it to the review queue.</p>
+    <label class="lbl" for="sugUrl">Video Link *</label>
+    <input type="url" id="sugUrl" placeholder="https://youtu.be/... or https://www.tiktok.com/...">
+    <label class="lbl" for="sugNote" style="margin-top:10px">Why is it useful? (optional)</label>
+    <textarea id="sugNote" maxlength="400" placeholder="Short description or topic..."></textarea>
+    <label class="lbl" style="margin-top:10px">Suggested Tags (optional, max 3)</label>
+    <div class="chips" id="sugTagPicker"></div>
+    <div class="row" style="margin-top:14px; justify-content:flex-end">
+      <button class="btn" id="btnSugCancel" type="button">Cancel</button>
+      <button class="btn primary" id="btnSugSubmit" type="button">Send Suggestion</button>
+    </div>
+  </div>
+</div>
+
+<!-- Modal: Admin Sign In (Passphrase — Zero Google Cloud Needed) -->
+<div class="modal-bg no-print" id="authModal" role="dialog" aria-modal="true" aria-labelledby="authTitle">
+  <div class="modal">
+    <h2 id="authTitle">Admin Sign In</h2>
+    <p class="muted small-text" style="margin-top:0">Enter your Admin passphrase to manage bookmarks, tags, suggestions, and view private Drive backup links.</p>
+    <form id="adminLoginForm">
+      <label class="lbl" for="adminPasscodeInput">Admin Passphrase</label>
+      <input type="password" id="adminPasscodeInput" autocomplete="current-password" placeholder="Enter Admin passphrase">
+      <p class="small-text muted" id="authHelpText" style="margin:8px 0 0"></p>
+      <div class="row" style="margin-top:14px; justify-content:flex-end">
+        <button class="btn" id="btnAuthClose" type="button">Cancel</button>
+        <button class="btn primary" id="btnAuthSubmit" type="submit">Sign In</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- Modal: Admin Edit Clip -->
+<div class="modal-bg no-print" id="editModal" role="dialog" aria-modal="true" aria-labelledby="editModalTitle">
+  <div class="modal">
+    <div class="row between" style="margin-bottom:8px">
+      <h2 id="editModalTitle" style="margin:0">Edit Clip</h2>
+      <button class="btn small primary" id="btnEditAiSuggest" type="button" hidden>AI Auto-Tag &amp; Summarize</button>
+    </div>
+    <label class="lbl" for="editClipTitle">Title</label>
+    <input type="text" id="editClipTitle" maxlength="300">
+    <label class="lbl" for="editClipCreator" style="margin-top:10px">Creator</label>
+    <input type="text" id="editClipCreator" maxlength="150">
+    <label class="lbl" style="margin-top:10px">Tags (1&ndash;3 from Tag List)</label>
+    <div class="chips" id="editTagPicker"></div>
+    <label class="lbl" for="editClipMode" style="margin-top:10px">Mode</label>
+    <select id="editClipMode">
+      <option value="Link Only">Link Only</option>
+      <option value="Archived">Archived</option>
+    </select>
+    <label class="lbl" for="editClipNotes" style="margin-top:10px">Notes</label>
+    <textarea id="editClipNotes" maxlength="1000"></textarea>
+    <div class="row" style="margin-top:14px; justify-content:flex-end">
+      <button class="btn" id="btnEditCancel" type="button">Cancel</button>
+      <button class="btn primary" id="btnEditSave" type="button">Save Changes</button>
+    </div>
+  </div>
+</div>
+
+<!-- Print / PDF Area -->
+<section id="printArea" aria-hidden="true">
+  <h1 id="printHeading">Nadia Media Library</h1>
+  <div class="print-meta" id="printMeta"></div>
+  <table>
+    <thead>
+      <tr>
+        <th style="width:28px">#</th>
+        <th>Title &amp; Notes</th>
+        <th>Creator</th>
+        <th>Platform</th>
+        <th>Tags</th>
+        <th>Date</th>
+        <th>Link</th>
+      </tr>
+    </thead>
+    <tbody id="printBody"></tbody>
+  </table>
+</section>
+
+<div class="toast no-print" id="toast" role="status" aria-live="polite"></div>
+
+<script src="config.js"></script>
+<script src="core.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
