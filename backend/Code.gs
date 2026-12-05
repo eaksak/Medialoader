@@ -16,6 +16,7 @@
  *
  * Script Properties (Project Settings -> Script Properties):
  *   - ADMIN_PASSCODE      : Secret passphrase for Admin login (required unless using OAUTH_CLIENT_ID)
+ *   - ADMIN_FORM_URL      : Optional private Google Form URL (returned ONLY to authenticated Admin)
  *   - THUMBNAIL_FOLDER_ID : Public-read Google Drive folder ID for cached thumbnails (optional)
  *   - GEMINI_API_KEY      : Gemini API key for AI summaries & auto-tagging (optional)
  *   - GEMINI_MODEL        : Optional override (default: gemini-2.5-flash)
@@ -811,6 +812,7 @@ function getAdminData_(adminEmail) {
       adminEmail: adminEmail,
       aiEnabled: !!getProp_('GEMINI_API_KEY'),
       thumbMirrorEnabled: !!getThumbnailFolderId_(),
+      adminFormUrl: getProp_('ADMIN_FORM_URL'),
       generatedAt: formatNowBkk_()
     };
   });

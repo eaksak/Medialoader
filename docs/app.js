@@ -73,6 +73,7 @@
     adminEmail: '',
     aiEnabled: false,
     thumbMirrorEnabled: false,
+    adminFormUrl: '',
     maxTags: 3,
     sessionToken: sessionStorage.getItem(SESSION_KEY) || '',
     demoMode: !CFG.GAS_API_URL,
@@ -186,6 +187,7 @@
     S.adminEmail = data.adminEmail || '';
     S.aiEnabled = !!data.aiEnabled;
     S.thumbMirrorEnabled = !!data.thumbMirrorEnabled;
+    S.adminFormUrl = S.isAdmin ? Core.safeUrl(data.adminFormUrl) : '';
     S.maxTags = data.maxTags || 3;
 
     $('demoBanner').hidden = !S.demoMode;
@@ -194,6 +196,14 @@
     $('adminEmailLabel').textContent = S.adminEmail ? '(' + S.adminEmail + ')' : '';
     $('btnEditAiSuggest').hidden = !S.aiEnabled;
     $('btnFetchAi').hidden = !S.aiEnabled;
+    const formLinkEl = $('btnAdminFormLink');
+    if (S.isAdmin && S.adminFormUrl) {
+      formLinkEl.href = S.adminFormUrl;
+      formLinkEl.hidden = false;
+    } else {
+      formLinkEl.href = '#';
+      formLinkEl.hidden = true;
+    }
 
     const sugCount = S.suggestions.length;
     $('suggestionCountBadge').hidden = sugCount === 0;
@@ -579,6 +589,7 @@
     S.sessionToken = '';
     S.isAdmin = false;
     S.adminEmail = '';
+    S.adminFormUrl = '';
     S.showHidden = false;
     sessionStorage.removeItem(SESSION_KEY);
     if (revokeRemote && oldToken && CFG.GAS_API_URL) {
