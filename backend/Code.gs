@@ -177,6 +177,8 @@ function doPost(e) {
         return jsonResponse_({ ok: true, data: handleAiSuggest_(body) });
       case 'mirrorThumbnails':
         return jsonResponse_({ ok: true, data: mirrorPendingThumbnails(Number(body.limit) || 15) });
+      case 'syncFormTags':
+        return jsonResponse_({ ok: true, data: syncFormTags() });
       default:
         return jsonResponse_({ ok: false, error: 'Unknown action: ' + action });
     }
@@ -629,7 +631,11 @@ function detectPlatform_(url) {
 }
 
 function normalizeUrlForCompare_(url) {
-  return String(url || '').trim().replace(/\/+$/, '').toLowerCase();
+  const s = String(url || '').trim().replace(/\/+$/, '');
+  // Normalize YouTube watch / shorts / youtu.be URLs to a canonical video key for reliable matching
+  const yt = s.match(/(?:youtu\.be\/|youtube\.com\/(?:watch\?.*v=|shorts\/|embed\/))([a-zA-Z0-9_-]{11})/i);
+  if (yt) return 'yt:' + yt[1].toLowerCase();
+  return s.toLowerCase();
 }
 
 function validateUrl_(url) {
@@ -1135,7 +1141,7 @@ function appendToFormResponses_(url, action, tags) {
   const iTime = headers.indexOf('timestamp');
   const iLink = headers.indexOf('media link');
   const iAction = headers.indexOf('action');
-  const iTags = headers.indexOf('tags');
+  const iTags = findTagsHeaderIndex_(headers);
   if (iLink === -1 || iAction === -1) {
     throw new Error('Form Responses 1 needs "Media Link" and "Action" columns.');
   }
@@ -1151,6 +1157,166 @@ function appendToFormResponses_(url, action, tags) {
   // Status remains blank so the Python/yt-dlp archiver picks it up
   sh.appendRow(line);
   return sh.getLastRow();
+}
+
+function findTagsHeaderIndex_(lowerHeaders) {
+  let idx = lowerHeaders.indexOf('tags');
+  if (idx !== -1) return idx;
+  for (let i = 0; i < lowerHeaders.length; i++) {
+    if (/^tags?\b/.test(lowerHeaders[i]) && lowerHeaders[i].indexOf('synced') === -1) {
+      return i;
+    }
+  }
+  return -1;
+}
+
+/**
+ * Syncs manual tags submitted via Google Form ("Form Responses 1") onto matching clips
+ * in "Library", auto-adding any new manual tags into "Tag List" and preserving AI tags
+ * up to MAX_TAGS_PER_ITEM. Marks synced rows in a "Tags Synced" column so later edits
+ * made in the Web App are never overwritten.
+ */
+function syncFormTags() {
+  return withLock_(function () {
+    const formSh = getSheet_(DEFAULTS.TAB_FORM);
+    const formLastRow = formSh.getLastRow();
+    if (formLastRow < 2) {
+      return { synced: 0, addedTags: 0, waiting: 0, message: 'No rows in Form Responses 1.' };
+    }
+
+    let lastCol = Math.max(formSh.getLastColumn(), 1);
+    let headers = formSh.getRange(1, 1, 1, lastCol).getValues()[0].map(function (h) {
+      return String(h || '').trim().toLowerCase();
+    });
+
+    const iLink = headers.indexOf('media link');
+    const iTags = findTagsHeaderIndex_(headers);
+    if (iLink === -1 || iTags === -1) {
+      return {
+        synced: 0,
+        addedTags: 0,
+        waiting: 0,
+        message: 'Add a "Tags" question to your Google Form first (column not found in Form Responses 1).'
+      };
+    }
+
+    let iSynced = headers.indexOf('tags synced');
+    if (iSynced === -1) {
+      lastCol += 1;
+      if (formSh.getMaxColumns() < lastCol) {
+        formSh.insertColumnAfter(formSh.getMaxColumns());
+      }
+      formSh.getRange(1, lastCol).setValue('Tags Synced').setFontWeight('bold');
+      iSynced = lastCol - 1;
+    }
+
+    const formRows = formSh.getRange(2, 1, formLastRow - 1, lastCol).getDisplayValues();
+    const lib = getSheet_(DEFAULTS.TAB_LIBRARY);
+    const libLastRow = lib.getLastRow();
+    if (libLastRow < 2) {
+      return { synced: 0, addedTags: 0, waiting: 0, message: 'Library tab is empty.' };
+    }
+
+    // Build URL lookup map for Library rows (latest matching row wins)
+    const libLinks = lib.getRange(2, COL.ORIGINAL, libLastRow - 1, 1).getDisplayValues();
+    const libTagsRange = lib.getRange(2, COL.TAGS, libLastRow - 1, 1);
+    const libTagsCol = libTagsRange.getValues();
+    const linkToLibIdx = {};
+    for (let r = 0; r < libLinks.length; r++) {
+      const norm = normalizeUrlForCompare_(libLinks[r][0]);
+      if (norm) linkToLibIdx[norm] = r;
+    }
+
+    // Build canonical Tag List map
+    const tagSh = getSheet_(DEFAULTS.TAB_TAGS);
+    const existingTags = readTags_();
+    const canon = {};
+    existingTags.forEach(function (t) { canon[t.toLowerCase()] = t; });
+    const newTagsToAppend = [];
+
+    let synced = 0;
+    let waiting = 0;
+    let libDirty = false;
+    const syncedUpdates = [];
+
+    for (let i = 0; i < formRows.length; i++) {
+      const alreadySynced = String(formRows[i][iSynced] || '').trim().toLowerCase();
+      if (alreadySynced === 'synced' || alreadySynced === 'true') continue;
+
+      const rawLink = String(formRows[i][iLink] || '').trim();
+      const rawTagsStr = String(formRows[i][iTags] || '').trim();
+      if (!rawLink || !rawTagsStr) continue;
+
+      const norm = normalizeUrlForCompare_(rawLink);
+      const libIdx = linkToLibIdx[norm];
+      if (libIdx === undefined) {
+        waiting++;
+        continue; // Archiver hasn't written this clip to Library yet
+      }
+
+      // Parse manual tags (comma, semicolon, or newline separated)
+      const manualClean = [];
+      rawTagsStr.split(/[,;\n\r]+/).forEach(function (part) {
+        const s = String(part || '').replace(/\s+/g, ' ').trim();
+        if (!s || s.length > 60) return;
+        const key = s.toLowerCase();
+        if (!canon[key]) {
+          canon[key] = s;
+          newTagsToAppend.push([s]);
+        }
+        if (manualClean.indexOf(canon[key]) === -1) {
+          manualClean.push(canon[key]);
+        }
+      });
+
+      if (!manualClean.length) {
+        syncedUpdates.push({ row: i + 2, val: 'Synced' });
+        continue;
+      }
+
+      // Merge: manual tags first + existing AI tags (drop Uncategorized if we have real tags)
+      const existingClipTags = splitTags_(libTagsCol[libIdx][0]).filter(function (t) {
+        return t.toLowerCase() !== 'uncategorized';
+      });
+      const merged = [];
+      const seen = {};
+      manualClean.concat(existingClipTags).forEach(function (t) {
+        const k = t.toLowerCase();
+        const label = canon[k] || t;
+        if (!seen[k] && merged.length < DEFAULTS.MAX_TAGS_PER_ITEM) {
+          seen[k] = true;
+          merged.push(label);
+        }
+      });
+
+      libTagsCol[libIdx][0] = merged.join(', ');
+      libDirty = true;
+      synced++;
+      syncedUpdates.push({ row: i + 2, val: 'Synced' });
+    }
+
+    if (newTagsToAppend.length > 0) {
+      const startRow = Math.max(tagSh.getLastRow(), 1) + 1;
+      tagSh.getRange(startRow, 1, newTagsToAppend.length, 1).setValues(newTagsToAppend);
+    }
+    if (libDirty) {
+      libTagsRange.setValues(libTagsCol);
+    }
+    for (let u = 0; u < syncedUpdates.length; u++) {
+      formSh.getRange(syncedUpdates[u].row, iSynced + 1).setValue(syncedUpdates[u].val);
+    }
+
+    if (libDirty || newTagsToAppend.length > 0) {
+      SpreadsheetApp.flush();
+      bustPublicCache_();
+    }
+
+    return {
+      synced: synced,
+      addedTags: newTagsToAppend.length,
+      waiting: waiting
+    };
+  });
 }
 
 /* ========================================================================== */
@@ -1496,4 +1662,16 @@ function installThumbnailTrigger() {
   }
   ScriptApp.newTrigger('mirrorPendingThumbnails').timeBased().everyHours(1).create();
   Logger.log('Installed hourly mirrorPendingThumbnails trigger.');
+}
+
+/** Installs a 10-minute trigger to sync Google Form manual Tags into Library & Tag List. */
+function installFormTagsTrigger() {
+  const existing = ScriptApp.getProjectTriggers();
+  for (let i = 0; i < existing.length; i++) {
+    if (existing[i].getHandlerFunction() === 'syncFormTags') {
+      ScriptApp.deleteTrigger(existing[i]);
+    }
+  }
+  ScriptApp.newTrigger('syncFormTags').timeBased().everyMinutes(10).create();
+  Logger.log('Installed 10-minute syncFormTags trigger.');
 }

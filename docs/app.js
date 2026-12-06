@@ -1159,6 +1159,25 @@
       }
     });
 
+    $('btnSyncFormTags').addEventListener('click', async function () {
+      setBusy(this, true, 'Syncing\u2026');
+      try {
+        const res = await apiPost('syncFormTags', {});
+        if (res.message) {
+          toast(res.message);
+        } else {
+          toast('Synced ' + res.synced + ' clip(s)' +
+            (res.addedTags ? ', added ' + res.addedTags + ' new tag(s)' : '') +
+            (res.waiting ? ' (' + res.waiting + ' waiting for archiver)' : '') + '.', 'ok');
+        }
+        if (res.synced > 0 || res.addedTags > 0) await loadLibrary(true, null);
+      } catch (err) {
+        toast(err.message, 'error');
+      } finally {
+        setBusy(this, false);
+      }
+    });
+
     $('btnMirrorThumbs').addEventListener('click', async function () {
       setBusy(this, true, 'Mirroring\u2026');
       try {
