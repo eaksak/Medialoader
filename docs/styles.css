@@ -280,6 +280,13 @@ textarea { min-height: 78px; resize: vertical; }
   font-weight: 700;
 }
 .chip.on .n { background: rgba(255, 255, 255, 0.24); color: #fff; }
+.chip.create-chip {
+  background: #ecfdf5;
+  border: 1.5px dashed #16a34a;
+  color: #15803d;
+  font-weight: 600;
+}
+.chip.create-chip:hover { background: #dcfce7; border-color: #15803d; color: #166534; }
 
 /* Collapsible More Filters Drawer */
 .more-filters {

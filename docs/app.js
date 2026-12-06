@@ -423,27 +423,35 @@
       : '';
   }
 
-  function renderChipPicker(containerId, selectedArr, dataAttr, queryStr) {
+  function renderChipPicker(containerId, selectedArr, dataAttr, queryStr, createTarget) {
     const el = $(containerId);
     if (!el) return;
-    if (!S.tagList.length) {
-      el.innerHTML = '<span class="muted small-text">No tags in Tag List.</span>';
-      return;
-    }
-    const q = String(queryStr || '').trim().toLowerCase();
+    const rawQ = String(queryStr || '').replace(/\s+/g, ' ').trim();
+    const q = rawQ.toLowerCase();
     const lowerSel = selectedArr.map(function (t) { return t.toLowerCase(); });
     const filtered = S.tagList.filter(function (t) {
       if (!q) return true;
       return t.toLowerCase().indexOf(q) !== -1 || lowerSel.indexOf(t.toLowerCase()) !== -1;
     });
-    if (!filtered.length) {
-      el.innerHTML = '<span class="muted small-text">No matching tags.</span>';
-      return;
-    }
-    el.innerHTML = filtered.map(function (t) {
+
+    const parts = filtered.map(function (t) {
       const on = lowerSel.indexOf(t.toLowerCase()) !== -1;
       return '<button type="button" class="chip' + (on ? ' on' : '') + '" ' + dataAttr + '="' + Core.escHtml(t) + '">' + Core.escHtml(t) + '</button>';
-    }).join('');
+    });
+
+    // Inline "+ Create & select" action for Admin when typed tag does not exist yet
+    if (createTarget && S.isAdmin && rawQ && rawQ.length <= 60 && !/[,\n\r]/.test(rawQ)) {
+      const exactExists = S.tagList.some(function (t) { return t.toLowerCase() === q; });
+      if (!exactExists) {
+        parts.push('<button type="button" class="chip create-chip" data-createtag="' + Core.escHtml(createTarget) + '" data-tagname="' + Core.escHtml(rawQ) + '">+ Create &amp; select &ldquo;' + Core.escHtml(rawQ) + '&rdquo;</button>');
+      }
+    }
+
+    if (!parts.length) {
+      el.innerHTML = '<span class="muted small-text">' + (S.tagList.length ? 'No matching tags.' : 'No tags in Tag List.') + '</span>';
+      return;
+    }
+    el.innerHTML = parts.join('');
   }
 
   function thumbHtml(clip) {
@@ -593,7 +601,7 @@
 
   function renderAdminViews() {
     if (!S.isAdmin) return;
-    renderChipPicker('bmTagPicker', S.bmTags, 'data-bmtag', S.bmTagQuery);
+    renderChipPicker('bmTagPicker', S.bmTags, 'data-bmtag', S.bmTagQuery, 'bm');
 
     // Tag Manager with counts, search, Rename & Delete
     const countItems = Core.computeTagCounts(S.clips, S.tagList, true);
@@ -778,7 +786,7 @@
     $('editClipCreator').value = clip.creator || '';
     $('editClipMode').value = clip.mode || 'Link Only';
     $('editClipNotes').value = clip.notes || '';
-    renderChipPicker('editTagPicker', S.editTags, 'data-edittag', '');
+    renderChipPicker('editTagPicker', S.editTags, 'data-edittag', '', 'edit');
     $('editModal').classList.add('show');
   }
 
@@ -796,7 +804,7 @@
     $('bmTagSearch').value = '';
     S.bmSuggestionRow = null;
     S.bmSuggestionUrl = '';
-    renderChipPicker('bmTagPicker', S.bmTags, 'data-bmtag', '');
+    renderChipPicker('bmTagPicker', S.bmTags, 'data-bmtag', '', 'bm');
   }
 
   function toggleTagInList(arr, tag, maxCount) {
@@ -879,11 +887,23 @@
     });
     $('bmTagSearch').addEventListener('input', function () {
       S.bmTagQuery = this.value;
-      renderChipPicker('bmTagPicker', S.bmTags, 'data-bmtag', S.bmTagQuery);
+      renderChipPicker('bmTagPicker', S.bmTags, 'data-bmtag', S.bmTagQuery, 'bm');
+    });
+    $('bmTagSearch').addEventListener('keydown', function (e) {
+      if (e.key === 'Enter') {
+        const btn = $('bmTagPicker').querySelector('[data-createtag="bm"]');
+        if (btn) { e.preventDefault(); btn.click(); }
+      }
     });
     $('editTagSearch').addEventListener('input', function () {
       S.editTagQuery = this.value;
-      renderChipPicker('editTagPicker', S.editTags, 'data-edittag', S.editTagQuery);
+      renderChipPicker('editTagPicker', S.editTags, 'data-edittag', S.editTagQuery, 'edit');
+    });
+    $('editTagSearch').addEventListener('keydown', function (e) {
+      if (e.key === 'Enter') {
+        const btn = $('editTagPicker').querySelector('[data-createtag="edit"]');
+        if (btn) { e.preventDefault(); btn.click(); }
+      }
     });
     $('sugTagSearch').addEventListener('input', function () {
       S.sugTagQuery = this.value;
@@ -1047,7 +1067,7 @@
       const b = e.target.closest('[data-bmtag]');
       if (!b) return;
       if (toggleTagInList(S.bmTags, b.getAttribute('data-bmtag'), S.maxTags)) {
-        renderChipPicker('bmTagPicker', S.bmTags, 'data-bmtag', S.bmTagQuery);
+        renderChipPicker('bmTagPicker', S.bmTags, 'data-bmtag', S.bmTagQuery, 'bm');
       }
     });
     $('btnBmClear').addEventListener('click', clearBookmarkForm);
@@ -1067,7 +1087,7 @@
         if (meta.notes && !$('bmNotes').value.trim()) $('bmNotes').value = meta.notes;
         if (meta.suggestedTags && meta.suggestedTags.length) {
           S.bmTags = meta.suggestedTags.slice(0, S.maxTags);
-          renderChipPicker('bmTagPicker', S.bmTags, 'data-bmtag');
+          renderChipPicker('bmTagPicker', S.bmTags, 'data-bmtag', S.bmTagQuery, 'bm');
         }
         toast(meta.warning || ('Fetched ' + meta.platform + ' info!'), meta.warning ? '' : 'ok');
       } catch (err) {
@@ -1162,7 +1182,7 @@
       const b = e.target.closest('[data-edittag]');
       if (!b) return;
       if (toggleTagInList(S.editTags, b.getAttribute('data-edittag'), S.maxTags)) {
-        renderChipPicker('editTagPicker', S.editTags, 'data-edittag', S.editTagQuery);
+        renderChipPicker('editTagPicker', S.editTags, 'data-edittag', S.editTagQuery, 'edit');
       }
     });
     $('btnEditCancel').addEventListener('click', function () { $('editModal').classList.remove('show'); });
@@ -1180,7 +1200,7 @@
         if (ai.summary) $('editClipNotes').value = ai.summary;
         if (ai.tags && ai.tags.length) {
           S.editTags = ai.tags;
-          renderChipPicker('editTagPicker', S.editTags, 'data-edittag');
+          renderChipPicker('editTagPicker', S.editTags, 'data-edittag', S.editTagQuery, 'edit');
         }
         toast('AI suggestion applied — review and click Save.', 'ok');
       } catch (err) {
@@ -1230,6 +1250,41 @@
     });
 
     document.addEventListener('click', async function (e) {
+      // Inline "+ Create & select" tag inside Edit Clip or Instant Bookmark
+      const createTagBtn = e.target.closest('[data-createtag]');
+      if (createTagBtn) {
+        const target = createTagBtn.getAttribute('data-createtag');
+        const newTagName = createTagBtn.getAttribute('data-tagname');
+        const arr = target === 'edit' ? S.editTags : S.bmTags;
+        if (arr.length >= S.maxTags) {
+          toast('At most ' + S.maxTags + ' tags per clip — deselect one first.', 'error');
+          return;
+        }
+        setBusy(createTagBtn, true, 'Adding\u2026');
+        try {
+          const res = await apiPost('addTag', { name: newTagName });
+          S.tagList = res.tags || S.tagList;
+          const canon = S.tagList.find(function (t) { return t.toLowerCase() === newTagName.toLowerCase(); }) || newTagName;
+          arr.push(canon);
+          if (target === 'edit') {
+            S.editTagQuery = '';
+            $('editTagSearch').value = '';
+            renderChipPicker('editTagPicker', S.editTags, 'data-edittag', '', 'edit');
+          } else {
+            S.bmTagQuery = '';
+            $('bmTagSearch').value = '';
+            renderChipPicker('bmTagPicker', S.bmTags, 'data-bmtag', '', 'bm');
+          }
+          renderTagChips();
+          renderAdminViews();
+          toast('Added "' + canon + '" to Tag List and selected it!', 'ok');
+        } catch (err) {
+          toast(err.message, 'error');
+          setBusy(createTagBtn, false);
+        }
+        return;
+      }
+
       // Active filter strip quick-clear
       const clearEl = e.target.closest('[data-clear]');
       if (clearEl) {
