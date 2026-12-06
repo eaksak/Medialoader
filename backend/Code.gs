@@ -169,6 +169,8 @@ function doPost(e) {
         return jsonResponse_({ ok: true, data: handleAddTag_(body) });
       case 'renameTag':
         return jsonResponse_({ ok: true, data: handleRenameTag_(body) });
+      case 'deleteTag':
+        return jsonResponse_({ ok: true, data: handleDeleteTag_(body) });
       case 'reviewSuggestion':
         return jsonResponse_({ ok: true, data: handleReviewSuggestion_(body) });
       case 'aiSuggest':
@@ -907,7 +909,7 @@ function handleAddBookmark_(body) {
 
     let queuedFormRow = null;
     if (queueArchive) {
-      queuedFormRow = appendToFormResponses_(parsed.url, 'Download & Archive');
+      queuedFormRow = appendToFormResponses_(parsed.url, 'Download & Archive', tags);
     }
 
     SpreadsheetApp.flush();
@@ -1037,6 +1039,59 @@ function handleRenameTag_(body) {
   });
 }
 
+function handleDeleteTag_(body) {
+  const targetKey = String(body.name || '').trim().toLowerCase();
+  if (!targetKey) throw new Error('Tag name is required.');
+
+  return withLock_(function () {
+    const sh = getSheet_(DEFAULTS.TAB_TAGS);
+    const last = sh.getLastRow();
+    if (last < 2) throw new Error('Tag List is empty.');
+
+    const vals = sh.getRange(2, 1, last - 1, 1).getValues();
+    const kept = [];
+    let removedName = '';
+    for (let i = 0; i < vals.length; i++) {
+      const t = String(vals[i][0] || '').trim();
+      if (!t) continue;
+      if (t.toLowerCase() === targetKey && !removedName) {
+        removedName = t;
+      } else {
+        kept.push([t]);
+      }
+    }
+    if (!removedName) throw new Error('Tag not found: ' + body.name);
+
+    // Rewrite Tag List column A cleanly without calling deleteRow
+    sh.getRange(2, 1, last - 1, 1).clearContent();
+    if (kept.length > 0) {
+      sh.getRange(2, 1, kept.length, 1).setValues(kept);
+    }
+
+    // Remove the deleted tag from any Library rows in column E
+    const lib = getSheet_(DEFAULTS.TAB_LIBRARY);
+    const libLast = lib.getLastRow();
+    let updated = 0;
+    if (libLast >= 2) {
+      const range = lib.getRange(2, COL.TAGS, libLast - 1, 1);
+      const cells = range.getValues();
+      for (let r = 0; r < cells.length; r++) {
+        const parts = splitTags_(cells[r][0]);
+        const filtered = parts.filter(function (p) { return p.toLowerCase() !== targetKey; });
+        if (filtered.length !== parts.length) {
+          cells[r][0] = filtered.join(', ');
+          updated++;
+        }
+      }
+      if (updated > 0) range.setValues(cells);
+    }
+
+    SpreadsheetApp.flush();
+    bustPublicCache_();
+    return { tags: readTags_(), removed: removedName, updatedRows: updated };
+  });
+}
+
 function handleReviewSuggestion_(body) {
   const decision = String(body.decision || '').trim();
   if (['dismiss', 'queue_archive', 'mark_approved'].indexOf(decision) === -1) {
@@ -1060,7 +1115,7 @@ function handleReviewSuggestion_(body) {
       sh.getRange(row, 6).setValue('Dismissed');
     } else if (decision === 'queue_archive') {
       const parsed = validateUrl_(link);
-      queuedFormRow = appendToFormResponses_(parsed.url, 'Download & Archive');
+      queuedFormRow = appendToFormResponses_(parsed.url, 'Download & Archive', splitTags_(vals[4]));
       sh.getRange(row, 6).setValue('Queued for Archive');
     } else if (decision === 'mark_approved') {
       sh.getRange(row, 6).setValue('Approved');
@@ -1071,7 +1126,7 @@ function handleReviewSuggestion_(body) {
   });
 }
 
-function appendToFormResponses_(url, action) {
+function appendToFormResponses_(url, action, tags) {
   const sh = getSheet_(DEFAULTS.TAB_FORM);
   const lastCol = Math.max(sh.getLastColumn(), 1);
   const headers = sh.getRange(1, 1, 1, lastCol).getValues()[0].map(function (h) {
@@ -1080,6 +1135,7 @@ function appendToFormResponses_(url, action) {
   const iTime = headers.indexOf('timestamp');
   const iLink = headers.indexOf('media link');
   const iAction = headers.indexOf('action');
+  const iTags = headers.indexOf('tags');
   if (iLink === -1 || iAction === -1) {
     throw new Error('Form Responses 1 needs "Media Link" and "Action" columns.');
   }
@@ -1089,6 +1145,9 @@ function appendToFormResponses_(url, action) {
   }
   line[iLink] = url;
   line[iAction] = action;
+  if (iTags !== -1 && Array.isArray(tags) && tags.length) {
+    line[iTags] = tags.join(', ');
+  }
   // Status remains blank so the Python/yt-dlp archiver picks it up
   sh.appendRow(line);
   return sh.getLastRow();

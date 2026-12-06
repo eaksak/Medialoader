@@ -11,6 +11,16 @@
   const Core = window.NadiaCore;
   const CACHE_KEY = 'nadia_v2_public_cache';
   const SESSION_KEY = 'nadia_v2_admin_session';
+  const VIEW_KEY = 'nadia_v2_view_pref';
+
+  function resolveInitialView(urlView) {
+    if (urlView) return urlView;
+    try {
+      const saved = localStorage.getItem(VIEW_KEY);
+      if (['compact', 'small', 'cards', 'table'].indexOf(saved) !== -1) return saved;
+    } catch (e) { /* ignore */ }
+    return window.innerWidth <= 640 ? 'compact' : 'cards';
+  }
 
   const DEMO_DATA = {
     isAdmin: false,
@@ -88,9 +98,18 @@
     from: urlInit.from,
     to: urlInit.to,
     sort: urlInit.sort,
-    view: urlInit.view,
+    view: resolveInitialView(urlInit.view),
     collectionIds: urlInit.collectionIds,
     showHidden: false,
+    showZeroTags: false,
+    filtersOpen: !!(urlInit.from || urlInit.to || (urlInit.preset && urlInit.preset !== 'all') || (urlInit.mode && urlInit.mode !== 'All')),
+
+    // Local tag search queries
+    tagFilterQuery: '',
+    bmTagQuery: '',
+    editTagQuery: '',
+    sugTagQuery: '',
+    tagManagerQuery: '',
 
     // Pagination & selection
     visibleCount: CFG.PAGE_SIZE,
@@ -287,6 +306,8 @@
     $('sortSelect').value = S.sort;
     $('dateFrom').value = S.from;
     $('dateTo').value = S.to;
+    $('moreFiltersDrawer').hidden = !S.filtersOpen;
+    $('btnToggleFilters').setAttribute('aria-expanded', String(S.filtersOpen));
     updateSegButtons('datePresets', 'data-preset', S.preset);
     updateSegButtons('tagModeSeg', 'data-tagmode', S.tagMode);
     updateSegButtons('viewToggle', 'data-view', S.view);
@@ -328,29 +349,98 @@
   }
 
   function renderTagChips() {
-    const items = Core.computeTagCounts(S.clips, S.tagList, S.isAdmin && S.showHidden);
+    const allItems = Core.computeTagCounts(S.clips, S.tagList, S.isAdmin && S.showHidden);
     const el = $('tagChips');
-    if (!items.length) {
+    const toggleBtn = $('btnToggleZeroTags');
+
+    if (!allItems.length) {
       el.innerHTML = '<span class="muted small-text">No tags available.</span>';
+      toggleBtn.hidden = true;
       return;
     }
+
+    const q = S.tagFilterQuery.trim().toLowerCase();
     const lowerSelected = S.tags.map(function (t) { return t.toLowerCase(); });
-    el.innerHTML = items.map(function (item) {
+    const zeroCount = allItems.filter(function (i) { return i.count === 0; }).length;
+
+    toggleBtn.hidden = zeroCount === 0;
+    if (zeroCount > 0) {
+      toggleBtn.textContent = S.showZeroTags
+        ? 'Hide unused (' + zeroCount + ')'
+        : 'Show all ' + allItems.length + ' tags';
+    }
+
+    const visible = allItems.filter(function (item) {
+      const isSelected = lowerSelected.indexOf(item.name.toLowerCase()) !== -1;
+      if (q) return item.name.toLowerCase().indexOf(q) !== -1;
+      if (isSelected) return true;
+      return S.showZeroTags || item.count > 0;
+    });
+
+    if (!visible.length) {
+      el.innerHTML = '<span class="muted small-text">No tags match "' + Core.escHtml(S.tagFilterQuery) + '".</span>';
+      return;
+    }
+
+    el.innerHTML = visible.map(function (item) {
       const on = lowerSelected.indexOf(item.name.toLowerCase()) !== -1;
-      return '<button type="button" class="chip' + (on ? ' on' : '') + '" data-tag="' + Core.escHtml(item.name) + '">' +
+      const cls = 'chip' + (on ? ' on' : '') + (item.count === 0 && !on ? ' zero' : '');
+      return '<button type="button" class="' + cls + '" data-tag="' + Core.escHtml(item.name) + '">' +
         Core.escHtml(item.name) + '<span class="n">' + item.count + '</span></button>';
     }).join('');
   }
 
-  function renderChipPicker(containerId, selectedArr, dataAttr) {
+  function renderActiveFiltersStrip() {
+    const pills = [];
+    let drawerCount = 0;
+
+    if (S.preset && S.preset !== 'all') {
+      drawerCount++;
+      const label = S.preset === 'custom'
+        ? ('Date: ' + (S.from || '…') + ' → ' + (S.to || '…'))
+        : ('Date: ' + S.preset);
+      pills.push('<button type="button" class="active-pill" data-clear="date">' + Core.escHtml(label) + ' &times;</button>');
+    }
+    if (S.mode !== 'All') {
+      drawerCount++;
+      pills.push('<button type="button" class="active-pill" data-clear="mode">Mode: ' + Core.escHtml(S.mode) + ' &times;</button>');
+    }
+    if (S.platform !== 'All') {
+      pills.push('<button type="button" class="active-pill" data-clear="platform">' + Core.escHtml(S.platform) + ' &times;</button>');
+    }
+    S.tags.forEach(function (t) {
+      pills.push('<button type="button" class="active-pill" data-tag="' + Core.escHtml(t) + '">#' + Core.escHtml(t) + ' &times;</button>');
+    });
+
+    const badge = $('activeFilterBadge');
+    badge.hidden = drawerCount === 0;
+    badge.textContent = String(drawerCount);
+
+    const strip = $('activeFiltersStrip');
+    strip.hidden = pills.length === 0;
+    strip.innerHTML = pills.length
+      ? '<span class="small-text muted">Active:</span>' + pills.join('')
+      : '';
+  }
+
+  function renderChipPicker(containerId, selectedArr, dataAttr, queryStr) {
     const el = $(containerId);
     if (!el) return;
     if (!S.tagList.length) {
       el.innerHTML = '<span class="muted small-text">No tags in Tag List.</span>';
       return;
     }
+    const q = String(queryStr || '').trim().toLowerCase();
     const lowerSel = selectedArr.map(function (t) { return t.toLowerCase(); });
-    el.innerHTML = S.tagList.map(function (t) {
+    const filtered = S.tagList.filter(function (t) {
+      if (!q) return true;
+      return t.toLowerCase().indexOf(q) !== -1 || lowerSel.indexOf(t.toLowerCase()) !== -1;
+    });
+    if (!filtered.length) {
+      el.innerHTML = '<span class="muted small-text">No matching tags.</span>';
+      return;
+    }
+    el.innerHTML = filtered.map(function (t) {
       const on = lowerSel.indexOf(t.toLowerCase()) !== -1;
       return '<button type="button" class="chip' + (on ? ' on' : '') + '" ' + dataAttr + '="' + Core.escHtml(t) + '">' + Core.escHtml(t) + '</button>';
     }).join('');
@@ -390,6 +480,31 @@
       '<button type="button" class="btn small" data-act="edit" data-id="' + Core.escHtml(clip.id) + '">Edit</button>' +
       '<button type="button" class="btn small" data-act="hide" data-id="' + Core.escHtml(clip.id) + '">' + (clip.hidden ? 'Unhide' : 'Hide') + '</button>' +
       '</div>';
+  }
+
+  function compactCardHtml(clip) {
+    const isSel = S.selectedIds.has(clip.id);
+    const platCls = Core.escHtml(clip.platform || '');
+    return '<article class="compact-card' + (isSel ? ' selected' : '') + (clip.hidden ? ' is-hidden' : '') + '">' +
+      '<div class="compact-thumb-col">' +
+        '<input type="checkbox" class="inline-check" aria-label="Select clip" data-select="' + Core.escHtml(clip.id) + '"' + (isSel ? ' checked' : '') + '>' +
+        '<div class="thumb compact-thumb">' +
+          thumbHtml(clip) +
+          (clip.duration ? '<span class="badge dur">' + Core.escHtml(clip.duration) + '</span>' : '') +
+        '</div>' +
+      '</div>' +
+      '<div class="compact-body">' +
+        '<div class="compact-head">' +
+          (clip.platform ? '<span class="plat-dot ' + platCls + '">' + platCls + '</span>' : '') +
+          '<span class="card-meta">' + Core.escHtml(clip.creator || 'Unknown') + (clip.dateIssued ? ' &middot; ' + Core.escHtml(clip.dateIssued) : '') + '</span>' +
+        '</div>' +
+        '<h3 class="card-title">' + Core.escHtml(clip.title) + (clip.hidden ? ' <span class="muted small-text">(hidden)</span>' : '') + '</h3>' +
+        (clip.notes ? '<p class="card-notes">' + Core.escHtml(clip.notes) + '</p>' : '') +
+        '<div class="tagrow">' + tagsRowHtml(clip) + '</div>' +
+        '<div class="card-actions">' + actionLinksHtml(clip) + '</div>' +
+        adminControlsHtml(clip) +
+      '</div>' +
+    '</article>';
   }
 
   function cardHtml(clip) {
@@ -438,6 +553,7 @@
   function renderResults() {
     syncUrl();
     renderCollectionBanner();
+    renderActiveFiltersStrip();
 
     const filtered = getFilteredClips();
     const totalVisiblePool = S.clips.filter(function (c) { return !c.hidden || (S.isAdmin && S.showHidden); }).length;
@@ -452,9 +568,15 @@
     }
 
     const slice = filtered.slice(0, S.visibleCount);
-    $('resultsContainer').innerHTML = S.view === 'table'
-      ? tableHtml(slice)
-      : '<div class="grid">' + slice.map(cardHtml).join('') + '</div>';
+    if (S.view === 'table') {
+      $('resultsContainer').innerHTML = tableHtml(slice);
+    } else if (S.view === 'compact') {
+      $('resultsContainer').innerHTML = '<div class="compact-list">' + slice.map(compactCardHtml).join('') + '</div>';
+    } else if (S.view === 'small') {
+      $('resultsContainer').innerHTML = '<div class="grid size-sm">' + slice.map(cardHtml).join('') + '</div>';
+    } else {
+      $('resultsContainer').innerHTML = '<div class="grid">' + slice.map(cardHtml).join('') + '</div>';
+    }
 
     const remaining = filtered.length - slice.length;
     $('loadMoreWrap').hidden = remaining <= 0;
@@ -471,15 +593,29 @@
 
   function renderAdminViews() {
     if (!S.isAdmin) return;
-    renderChipPicker('bmTagPicker', S.bmTags, 'data-bmtag');
+    renderChipPicker('bmTagPicker', S.bmTags, 'data-bmtag', S.bmTagQuery);
 
-    // Tag Manager
-    $('tagManagerList').innerHTML = S.tagList.map(function (t) {
-      return '<div class="tag-manager-item" data-tagrow="' + Core.escHtml(t) + '">' +
-        '<span class="name">' + Core.escHtml(t) + '</span>' +
-        '<button type="button" class="btn small" data-act="rename-tag" data-name="' + Core.escHtml(t) + '">Rename</button>' +
-      '</div>';
-    }).join('');
+    // Tag Manager with counts, search, Rename & Delete
+    const countItems = Core.computeTagCounts(S.clips, S.tagList, true);
+    const countMap = {};
+    countItems.forEach(function (i) { countMap[i.name.toLowerCase()] = i.count; });
+
+    const tq = S.tagManagerQuery.trim().toLowerCase();
+    const visibleTags = S.tagList.filter(function (t) {
+      return !tq || t.toLowerCase().indexOf(tq) !== -1;
+    });
+
+    $('tagManagerList').innerHTML = visibleTags.length
+      ? visibleTags.map(function (t) {
+          const cnt = countMap[t.toLowerCase()] || 0;
+          return '<div class="tag-manager-item" data-tagrow="' + Core.escHtml(t) + '">' +
+            '<span class="name">' + Core.escHtml(t) + '</span>' +
+            '<span class="cnt">' + cnt + '</span>' +
+            '<button type="button" class="btn small" data-act="rename-tag" data-name="' + Core.escHtml(t) + '">Rename</button>' +
+            '<button type="button" class="btn small danger-outline" data-act="delete-tag" data-name="' + Core.escHtml(t) + '" data-cnt="' + cnt + '">Delete</button>' +
+          '</div>';
+        }).join('')
+      : '<div class="small-text muted" style="padding:10px">No matching tags.</div>';
 
     // Suggestions Inbox
     const sugEl = $('suggestionsList');
@@ -636,11 +772,13 @@
     if (!clip) return;
     S.editTarget = clip;
     S.editTags = (clip.tags || []).slice();
+    S.editTagQuery = '';
+    $('editTagSearch').value = '';
     $('editClipTitle').value = clip.title || '';
     $('editClipCreator').value = clip.creator || '';
     $('editClipMode').value = clip.mode || 'Link Only';
     $('editClipNotes').value = clip.notes || '';
-    renderChipPicker('editTagPicker', S.editTags, 'data-edittag');
+    renderChipPicker('editTagPicker', S.editTags, 'data-edittag', '');
     $('editModal').classList.add('show');
   }
 
@@ -654,9 +792,11 @@
     $('bmMode').value = 'Link Only';
     $('bmQueueArchive').checked = false;
     S.bmTags = [];
+    S.bmTagQuery = '';
+    $('bmTagSearch').value = '';
     S.bmSuggestionRow = null;
     S.bmSuggestionUrl = '';
-    renderChipPicker('bmTagPicker', S.bmTags, 'data-bmtag');
+    renderChipPicker('bmTagPicker', S.bmTags, 'data-bmtag', '');
   }
 
   function toggleTagInList(arr, tag, maxCount) {
@@ -723,6 +863,37 @@
     $('modeSelect').addEventListener('change', function () { S.mode = this.value; S.visibleCount = CFG.PAGE_SIZE; renderResults(); });
     $('sortSelect').addEventListener('change', function () { S.sort = this.value; renderResults(); });
 
+    $('btnToggleFilters').addEventListener('click', function () {
+      S.filtersOpen = !S.filtersOpen;
+      $('moreFiltersDrawer').hidden = !S.filtersOpen;
+      this.setAttribute('aria-expanded', String(S.filtersOpen));
+    });
+
+    $('tagFilterInput').addEventListener('input', function () {
+      S.tagFilterQuery = this.value;
+      renderTagChips();
+    });
+    $('btnToggleZeroTags').addEventListener('click', function () {
+      S.showZeroTags = !S.showZeroTags;
+      renderTagChips();
+    });
+    $('bmTagSearch').addEventListener('input', function () {
+      S.bmTagQuery = this.value;
+      renderChipPicker('bmTagPicker', S.bmTags, 'data-bmtag', S.bmTagQuery);
+    });
+    $('editTagSearch').addEventListener('input', function () {
+      S.editTagQuery = this.value;
+      renderChipPicker('editTagPicker', S.editTags, 'data-edittag', S.editTagQuery);
+    });
+    $('sugTagSearch').addEventListener('input', function () {
+      S.sugTagQuery = this.value;
+      renderChipPicker('sugTagPicker', S.sugTags, 'data-sugtag', S.sugTagQuery);
+    });
+    $('tagManagerSearch').addEventListener('input', function () {
+      S.tagManagerQuery = this.value;
+      renderAdminViews();
+    });
+
     $('datePresets').addEventListener('click', function (e) {
       const b = e.target.closest('button[data-preset]');
       if (!b) return;
@@ -759,6 +930,7 @@
       const b = e.target.closest('button[data-view]');
       if (!b) return;
       S.view = b.getAttribute('data-view');
+      try { localStorage.setItem(VIEW_KEY, S.view); } catch (err) { /* ignore */ }
       updateSegButtons('viewToggle', 'data-view', S.view);
       renderResults();
     });
@@ -766,6 +938,7 @@
     $('btnClearFilters').addEventListener('click', function () {
       S.q = ''; S.tags = []; S.tagMode = 'any'; S.platform = 'All'; S.mode = 'All';
       S.preset = 'all'; S.from = ''; S.to = ''; S.sort = 'newest'; S.collectionIds = [];
+      S.tagFilterQuery = ''; $('tagFilterInput').value = '';
       S.visibleCount = CFG.PAGE_SIZE;
       hydrateControlsFromState();
       renderAll();
@@ -820,9 +993,11 @@
     // Public Suggest Modal
     $('btnSuggestOpen').addEventListener('click', function () {
       S.sugTags = [];
+      S.sugTagQuery = '';
+      $('sugTagSearch').value = '';
       $('sugUrl').value = '';
       $('sugNote').value = '';
-      renderChipPicker('sugTagPicker', S.sugTags, 'data-sugtag');
+      renderChipPicker('sugTagPicker', S.sugTags, 'data-sugtag', '');
       $('suggestModal').classList.add('show');
     });
     $('btnSugCancel').addEventListener('click', function () { $('suggestModal').classList.remove('show'); });
@@ -830,7 +1005,7 @@
       const b = e.target.closest('[data-sugtag]');
       if (!b) return;
       if (toggleTagInList(S.sugTags, b.getAttribute('data-sugtag'), S.maxTags)) {
-        renderChipPicker('sugTagPicker', S.sugTags, 'data-sugtag');
+        renderChipPicker('sugTagPicker', S.sugTags, 'data-sugtag', S.sugTagQuery);
       }
     });
     $('btnSugSubmit').addEventListener('click', async function () {
@@ -872,7 +1047,7 @@
       const b = e.target.closest('[data-bmtag]');
       if (!b) return;
       if (toggleTagInList(S.bmTags, b.getAttribute('data-bmtag'), S.maxTags)) {
-        renderChipPicker('bmTagPicker', S.bmTags, 'data-bmtag');
+        renderChipPicker('bmTagPicker', S.bmTags, 'data-bmtag', S.bmTagQuery);
       }
     });
     $('btnBmClear').addEventListener('click', clearBookmarkForm);
@@ -987,7 +1162,7 @@
       const b = e.target.closest('[data-edittag]');
       if (!b) return;
       if (toggleTagInList(S.editTags, b.getAttribute('data-edittag'), S.maxTags)) {
-        renderChipPicker('editTagPicker', S.editTags, 'data-edittag');
+        renderChipPicker('editTagPicker', S.editTags, 'data-edittag', S.editTagQuery);
       }
     });
     $('btnEditCancel').addEventListener('click', function () { $('editModal').classList.remove('show'); });
@@ -1050,11 +1225,24 @@
       if (sel.checked) S.selectedIds.add(id);
       else S.selectedIds.delete(id);
       renderSelectionBar();
-      const card = sel.closest('.card, tr');
+      const card = sel.closest('.card, .compact-card, tr');
       if (card) card.classList.toggle('selected', sel.checked);
     });
 
     document.addEventListener('click', async function (e) {
+      // Active filter strip quick-clear
+      const clearEl = e.target.closest('[data-clear]');
+      if (clearEl) {
+        const what = clearEl.getAttribute('data-clear');
+        if (what === 'date') { S.preset = 'all'; S.from = ''; S.to = ''; }
+        else if (what === 'mode') { S.mode = 'All'; }
+        else if (what === 'platform') { S.platform = 'All'; }
+        S.visibleCount = CFG.PAGE_SIZE;
+        hydrateControlsFromState();
+        renderResults();
+        return;
+      }
+
       // Tag chip click in filter bar or card
       const tagEl = e.target.closest('[data-tag]');
       if (tagEl) {
@@ -1094,6 +1282,23 @@
         }
       } else if (act === 'rename-tag') {
         startInlineTagRename(actEl.getAttribute('data-name'));
+      } else if (act === 'delete-tag') {
+        const tagName = actEl.getAttribute('data-name');
+        const cnt = Number(actEl.getAttribute('data-cnt') || '0');
+        const msg = cnt > 0
+          ? 'Delete tag "' + tagName + '" from Tag List and remove it from ' + cnt + ' clip(s)?'
+          : 'Delete unused tag "' + tagName + '" from Tag List?';
+        if (!window.confirm(msg)) return;
+        setBusy(actEl, true, 'Deleting\u2026');
+        try {
+          const res = await apiPost('deleteTag', { name: tagName });
+          S.tags = S.tags.filter(function (t) { return t.toLowerCase() !== tagName.toLowerCase(); });
+          toast('Deleted "' + res.removed + '" (updated ' + res.updatedRows + ' clip(s)).', 'ok');
+          await loadLibrary(true, null);
+        } catch (err) {
+          toast(err.message, 'error');
+          setBusy(actEl, false);
+        }
       } else if (act === 'sug-load') {
         const rowNum = Number(actEl.getAttribute('data-sugrow'));
         const sug = S.suggestions.find(function (s) { return s.row === rowNum; });

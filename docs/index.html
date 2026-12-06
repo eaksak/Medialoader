@@ -20,13 +20,16 @@
   <header class="topbar">
     <div class="topbar-inner">
       <div class="brand-block">
-        <h1 id="appTitle">Nadia Media Library</h1>
-        <div class="brand-sub" id="subline">Loading library&hellip;</div>
+        <div class="brand-mark" aria-hidden="true">N</div>
+        <div>
+          <h1 id="appTitle">Nadia Media Library</h1>
+          <div class="brand-sub" id="subline">Loading library&hellip;</div>
+        </div>
       </div>
       <div class="top-actions">
-        <button class="btn ghost" id="btnSuggestOpen" type="button">+ Suggest Link</button>
+        <button class="btn ghost" id="btnSuggestOpen" type="button">+ Suggest</button>
         <button class="btn ghost" id="btnShareView" type="button">Copy Link</button>
-        <button class="btn ghost" id="btnExportPdf" type="button">Export PDF</button>
+        <button class="btn ghost" id="btnExportPdf" type="button">PDF</button>
         <button class="btn ghost" id="btnRefresh" type="button">Refresh</button>
         <button class="btn ghost" id="btnAdminAuth" type="button">Admin</button>
       </div>
@@ -36,7 +39,7 @@
   <main class="wrap">
     <!-- Status Banners -->
     <div class="banner warn" id="demoBanner" hidden>
-      <div><strong>Preview Mode:</strong> Showing sample clips because <code>GAS_API_URL</code> is not set in <code>docs/config.js</code> yet.</div>
+      <div><strong>Preview Mode:</strong> Showing sample clips because <code>GAS_API_URL</code> is not set in <code>docs/config.js</code>.</div>
       <span class="small-text">See README.md to connect your live Google Sheet.</span>
     </div>
 
@@ -45,7 +48,7 @@
       <button class="btn small" id="btnExitCollection" type="button">View Full Library</button>
     </div>
 
-    <!-- Admin Panel (Rendered & populated only after verified Google Sign-In) -->
+    <!-- Admin Workspace (Visible only after Admin Sign-In) -->
     <details class="admin-panel" id="adminPanel" hidden open>
       <summary>
         <span>Admin Workspace</span>
@@ -55,8 +58,8 @@
 
       <div class="admin-tabs" id="adminTabs">
         <button class="btn small active" type="button" data-admintab="bookmark">+ Instant Bookmark</button>
-        <button class="btn small" type="button" data-admintab="suggestions">Suggestions Inbox <span id="sugTabCount"></span></button>
-        <button class="btn small" type="button" data-admintab="tags">Tag Manager &amp; Tools</button>
+        <button class="btn small" type="button" data-admintab="suggestions">Suggestions <span id="sugTabCount"></span></button>
+        <button class="btn small" type="button" data-admintab="tags">Manage Tags &amp; Tools</button>
         <a class="btn small brand" id="btnAdminFormLink" href="#" target="_blank" rel="noopener noreferrer" hidden>Open Google Form &#8599;</a>
         <button class="btn small danger-outline" type="button" id="btnAdminSignOut" style="margin-left:auto">Sign Out</button>
       </div>
@@ -97,18 +100,21 @@
         </div>
 
         <div style="margin-top:10px">
-          <label class="lbl" for="bmThumb">Thumbnail URL (auto-mirrored to Drive if configured)</label>
+          <label class="lbl" for="bmThumb">Thumbnail URL (auto-mirrored to Drive)</label>
           <input type="url" id="bmThumb" placeholder="Auto-filled by Fetch Info">
         </div>
 
         <div style="margin-top:10px">
-          <label class="lbl">Tags (pick 1&ndash;3 from Tag List)</label>
+          <div class="row between" style="margin-bottom:6px">
+            <label class="lbl" style="margin:0">Tags (pick 1&ndash;3 from Tag List)</label>
+            <input type="search" id="bmTagSearch" class="tag-search-input" placeholder="Find tag...">
+          </div>
           <div class="chips" id="bmTagPicker"></div>
         </div>
 
         <div style="margin-top:10px">
           <label class="lbl" for="bmNotes">Searchable Notes / Summary</label>
-          <textarea id="bmNotes" maxlength="1000" placeholder="Key takeaways or Thai/English keywords for easy searching..."></textarea>
+          <textarea id="bmNotes" maxlength="1000" placeholder="Key takeaways or Thai/English keywords..."></textarea>
         </div>
 
         <div class="row between" style="margin-top:10px">
@@ -140,36 +146,91 @@
             <div style="margin-top:14px">
               <label class="lbl">Maintenance Tools</label>
               <div class="row">
-                <button class="btn small" id="btnMirrorThumbs" type="button">Mirror Pending Thumbnails to Drive</button>
+                <button class="btn small" id="btnMirrorThumbs" type="button">Mirror Pending Thumbnails</button>
                 <label class="small-text"><input type="checkbox" id="showHiddenToggle"> Show hidden clips</label>
               </div>
             </div>
           </div>
           <div>
-            <label class="lbl">Tag List (Rename updates all matching Library rows)</label>
+            <div class="row between" style="margin-bottom:6px">
+              <label class="lbl" style="margin:0">Tag List (Rename or Delete)</label>
+              <input type="search" id="tagManagerSearch" class="tag-search-input" placeholder="Search tags...">
+            </div>
             <div class="tag-manager-list" id="tagManagerList"></div>
           </div>
         </div>
       </div>
     </details>
 
-    <!-- Search & Filters Panel -->
-    <section class="panel" aria-label="Search and Filters">
-      <div class="row">
-        <div class="grow">
-          <label class="lbl" for="qInput">Smart Search (Thai &amp; English — title, creator, notes, tags)</label>
-          <input type="search" id="qInput" placeholder="Search clips, creators, keywords&hellip;" autocomplete="off">
+    <!-- Compact Search & Smart Filter Command Bar -->
+    <section class="panel search-bar-panel" aria-label="Search and Filters">
+      <div class="search-main-row">
+        <div class="search-input-wrap">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+          </svg>
+          <input type="search" id="qInput" placeholder="Search Thai or English title, creator, notes, tags&hellip;" autocomplete="off">
         </div>
-        <div style="min-width:135px">
-          <label class="lbl" for="platformSelect">Platform</label>
-          <select id="platformSelect">
-            <option value="All">All Platforms</option>
-            <option value="YouTube">YouTube</option>
-            <option value="Facebook">Facebook</option>
-            <option value="TikTok">TikTok</option>
-          </select>
+        <select id="platformSelect" class="quick-select" aria-label="Platform">
+          <option value="All">All Platforms</option>
+          <option value="YouTube">YouTube</option>
+          <option value="Facebook">Facebook</option>
+          <option value="TikTok">TikTok</option>
+        </select>
+        <select id="sortSelect" class="quick-select" aria-label="Sort">
+          <option value="newest">Newest</option>
+          <option value="oldest">Oldest</option>
+          <option value="relevance">Best match</option>
+          <option value="title">Title A&ndash;Z</option>
+        </select>
+        <button class="btn" id="btnToggleFilters" type="button" aria-expanded="false">
+          Filters <span class="filter-badge" id="activeFilterBadge" hidden>0</span>
+        </button>
+      </div>
+
+      <!-- Active Selected Filters Strip (Always visible when any filter is on) -->
+      <div class="active-strip" id="activeFiltersStrip" hidden></div>
+
+      <!-- Smart Tag Bar (Shows used tags by default + instant tag finder) -->
+      <div class="tag-section">
+        <div class="tag-toolbar">
+          <div class="row" style="gap:6px">
+            <span class="lbl" style="margin:0">Tags</span>
+            <input type="search" id="tagFilterInput" class="tag-search-input" placeholder="Find tag...">
+            <button class="btn small" id="btnToggleZeroTags" type="button">Show all tags</button>
+          </div>
+          <div class="row" style="gap:6px">
+            <div class="seg" id="tagModeSeg" role="group" aria-label="Tag match mode">
+              <button class="btn active" type="button" data-tagmode="any">Any</button>
+              <button class="btn" type="button" data-tagmode="all">All</button>
+            </div>
+            <button class="btn small" id="btnClearFilters" type="button">Reset</button>
+          </div>
         </div>
-        <div style="min-width:135px">
+        <div class="chips" id="tagChips"></div>
+      </div>
+
+      <!-- Collapsible Advanced Filters (Date & Mode) -->
+      <div class="more-filters" id="moreFiltersDrawer" hidden>
+        <div>
+          <span class="lbl">Date (Bangkok)</span>
+          <div class="seg" id="datePresets" role="group" aria-label="Date Presets">
+            <button class="btn" type="button" data-preset="today">Today</button>
+            <button class="btn" type="button" data-preset="3d">3d</button>
+            <button class="btn" type="button" data-preset="week">7d</button>
+            <button class="btn" type="button" data-preset="month">30d</button>
+            <button class="btn active" type="button" data-preset="all">All</button>
+          </div>
+        </div>
+        <div style="min-width:138px">
+          <label class="lbl" for="dateFrom">From</label>
+          <input type="date" id="dateFrom">
+        </div>
+        <div style="min-width:138px">
+          <label class="lbl" for="dateTo">To</label>
+          <input type="date" id="dateTo">
+        </div>
+        <div style="min-width:130px">
           <label class="lbl" for="modeSelect">Mode</label>
           <select id="modeSelect">
             <option value="All">All Modes</option>
@@ -177,62 +238,20 @@
             <option value="Archived">Archived</option>
           </select>
         </div>
-        <div style="min-width:145px">
-          <label class="lbl" for="sortSelect">Sort By</label>
-          <select id="sortSelect">
-            <option value="newest">Newest first</option>
-            <option value="oldest">Oldest first</option>
-            <option value="relevance">Best match</option>
-            <option value="title">Title A&ndash;Z</option>
-          </select>
-        </div>
-      </div>
-
-      <div class="row" style="margin-top:12px">
-        <div>
-          <span class="lbl">Date (Bangkok Time)</span>
-          <div class="seg" id="datePresets" role="group" aria-label="Date Presets">
-            <button class="btn" type="button" data-preset="today">Today</button>
-            <button class="btn" type="button" data-preset="3d">3 Days</button>
-            <button class="btn" type="button" data-preset="week">7 Days</button>
-            <button class="btn" type="button" data-preset="month">30 Days</button>
-            <button class="btn active" type="button" data-preset="all">All</button>
-          </div>
-        </div>
-        <div style="min-width:148px">
-          <label class="lbl" for="dateFrom">From</label>
-          <input type="date" id="dateFrom">
-        </div>
-        <div style="min-width:148px">
-          <label class="lbl" for="dateTo">To</label>
-          <input type="date" id="dateTo">
-        </div>
-      </div>
-
-      <div style="margin-top:12px">
-        <div class="row between" style="margin-bottom:6px">
-          <span class="lbl" style="margin:0">Tags</span>
-          <div class="row">
-            <div class="seg" id="tagModeSeg" role="group" aria-label="Tag match mode">
-              <button class="btn active" type="button" data-tagmode="any">Match Any</button>
-              <button class="btn" type="button" data-tagmode="all">Match All</button>
-            </div>
-            <button class="btn small" id="btnClearFilters" type="button">Reset Filters</button>
-          </div>
-        </div>
-        <div class="chips" id="tagChips"></div>
       </div>
     </section>
 
-    <!-- Results Header -->
+    <!-- Results Count + Adjustable Thumbnail Size / View Toggle -->
     <div class="row between results-bar">
       <div>
         <span class="count-label" id="resultCount">0 clips</span>
         <span class="muted small-text" id="resultSubCount"></span>
       </div>
-      <div class="seg" id="viewToggle" role="group" aria-label="Display View">
-        <button class="btn active" type="button" data-view="cards">Cards</button>
-        <button class="btn" type="button" data-view="table">Table</button>
+      <div class="seg" id="viewToggle" role="group" aria-label="Thumbnail Size and Layout">
+        <button class="btn" type="button" data-view="compact" title="Compact horizontal list (best for mobile)">Compact</button>
+        <button class="btn" type="button" data-view="small" title="Small thumbnails grid">Grid S</button>
+        <button class="btn active" type="button" data-view="cards" title="Medium thumbnails grid">Grid M</button>
+        <button class="btn" type="button" data-view="table" title="Spreadsheet table">Table</button>
       </div>
     </div>
 
@@ -247,7 +266,7 @@
   </main>
 </div>
 
-<!-- Floating Selection Bar (Curated Collections & Cherry-Picked PDF) -->
+<!-- Floating Selection Bar -->
 <div class="selection-bar no-print" id="selectionBar">
   <span id="selectionCount" style="font-weight:600">0 selected</span>
   <button class="btn small primary" id="btnCopyCollection" type="button">Copy Collection Link</button>
@@ -264,7 +283,10 @@
     <input type="url" id="sugUrl" placeholder="https://youtu.be/... or https://www.tiktok.com/...">
     <label class="lbl" for="sugNote" style="margin-top:10px">Why is it useful? (optional)</label>
     <textarea id="sugNote" maxlength="400" placeholder="Short description or topic..."></textarea>
-    <label class="lbl" style="margin-top:10px">Suggested Tags (optional, max 3)</label>
+    <div class="row between" style="margin-top:10px; margin-bottom:6px">
+      <label class="lbl" style="margin:0">Suggested Tags (optional, max 3)</label>
+      <input type="search" id="sugTagSearch" class="tag-search-input" placeholder="Find tag...">
+    </div>
     <div class="chips" id="sugTagPicker"></div>
     <div class="row" style="margin-top:14px; justify-content:flex-end">
       <button class="btn" id="btnSugCancel" type="button">Cancel</button>
@@ -273,7 +295,7 @@
   </div>
 </div>
 
-<!-- Modal: Admin Sign In (Passphrase — Zero Google Cloud Needed) -->
+<!-- Modal: Admin Sign In -->
 <div class="modal-bg no-print" id="authModal" role="dialog" aria-modal="true" aria-labelledby="authTitle">
   <div class="modal">
     <h2 id="authTitle">Admin Sign In</h2>
@@ -301,7 +323,10 @@
     <input type="text" id="editClipTitle" maxlength="300">
     <label class="lbl" for="editClipCreator" style="margin-top:10px">Creator</label>
     <input type="text" id="editClipCreator" maxlength="150">
-    <label class="lbl" style="margin-top:10px">Tags (1&ndash;3 from Tag List)</label>
+    <div class="row between" style="margin-top:10px; margin-bottom:6px">
+      <label class="lbl" style="margin:0">Tags (1&ndash;3 from Tag List)</label>
+      <input type="search" id="editTagSearch" class="tag-search-input" placeholder="Find tag...">
+    </div>
     <div class="chips" id="editTagPicker"></div>
     <label class="lbl" for="editClipMode" style="margin-top:10px">Mode</label>
     <select id="editClipMode">

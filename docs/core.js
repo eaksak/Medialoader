@@ -356,7 +356,7 @@
       from: params.get('from') || '',
       to: params.get('to') || '',
       sort: params.get('sort') || 'newest',
-      view: params.get('view') === 'table' ? 'table' : 'cards',
+      view: ['compact', 'small', 'cards', 'table'].indexOf(params.get('view')) !== -1 ? params.get('view') : '',
       collectionIds: clipsRaw ? clipsRaw.split(',').map(function (c) { return c.trim(); }).filter(Boolean) : []
     };
   }
@@ -379,7 +379,7 @@
       if (state.to) params.set('to', state.to);
     }
     if (state.sort && state.sort !== 'newest') params.set('sort', state.sort);
-    if (state.view === 'table') params.set('view', 'table');
+    if (state.view && state.view !== 'cards') params.set('view', state.view);
     const qs = params.toString();
     return qs ? '?' + qs : '';
   }
